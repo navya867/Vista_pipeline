@@ -52,20 +52,37 @@ python -m src.pipeline --skip-evaluation
 
 The pipeline expects the prepared dataset and required metadata files to be available in the configured project directories.
 
-## Outputs
+## Output Schema
 
-### Embeddings
-- `outputs/embeddings/` — DINOv2 and experimental visual embeddings.
+### 1. Clustering Output
 
-### Clustering
-- `outputs/clusters/train_cluster_results.csv`
-- `outputs/clusters/cluster_summary.csv`
-- `outputs/clusters/cluster_visualization.png`
-- `outputs/clusters/evaluation/hdbscan_evaluation_metrics.csv`
+| **Column** | **Description** |
+|---|---|
+| `image_id` | Unique image identifier |
+| `cluster_id` | Cluster assigned by HDBSCAN; `-1` indicates noise |
+| `type` | Furniture category associated with the image |
+| `style` | Dataset-provided style annotation |
+| `color` | Dataset-provided colour annotation |
+| `material` | Dataset-provided material annotation |
 
-### Attribute prediction
-- `outputs/clip_primary/clip_color_material_real_test_1000.csv`
-- `outputs/clip_primary/evaluation/` — attribute evaluation reports.
+### 2. Attribute Prediction Output
+
+| **Column** | **Description** |
+|---|---|
+| `image_id` | Unique image identifier |
+| `actual_type` | Reference furniture category |
+| `predicted_type` | Furniture category predicted by CLIP |
+| `type_similarity` | Cosine similarity score for the predicted category |
+| `actual_color` | Reference colour annotation |
+| `predicted_color` | Top-ranked predicted colour |
+| `color_similarity` | Cosine similarity score for the predicted colour |
+| `color_top3` | Top three predicted colour candidates with similarity scores |
+| `actual_material` | Reference material annotation |
+| `predicted_material` | Top-ranked predicted material |
+| `material_similarity` | Cosine similarity score for the predicted material |
+| `material_top3` | Top three predicted material candidates with similarity scores |
+
+**Note:** CLIP similarity scores represent image-text similarity, not calibrated confidence probabilities.
 
 The 2-D UMAP representation is used for visualization. HDBSCAN clustering is performed in the 10-dimensional UMAP representation after PCA.
 
