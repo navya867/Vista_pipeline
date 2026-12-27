@@ -1,5 +1,4 @@
-def main() -> None:
-    print("Product Visual RAG pipeline initialized.")
+from src.pipeline.run_product_comparison import main
 
 
 if __name__ == "__main__":
