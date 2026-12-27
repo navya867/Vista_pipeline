@@ -12,6 +12,7 @@ from transformers import (
     Qwen2VLForConditionalGeneration
 )
 
+
 # ============================================================
 # PATHS AND CONFIGURATION
 # ============================================================
@@ -30,6 +31,7 @@ TEXT_OUTPUT = (
 
 DEVICE = "cpu"
 IMAGE_SIZE = (336, 336)
+
 
 # ============================================================
 # FEATURE VOCABULARY
@@ -84,9 +86,6 @@ PATTERN_GROUPS = {
 # ============================================================
 
 def extract_section(description, field):
-    """
-    Extract a field from the generated image description.
-    """
 
     pattern = rf"{re.escape(field)}\s*:\s*(.*)"
 
@@ -103,13 +102,11 @@ def extract_section(description, field):
 
 
 def normalize_text(text):
+
     return str(text).lower().strip()
 
 
 def extract_features(text, groups):
-    """
-    Identify canonical features from a text description.
-    """
 
     text = normalize_text(text)
 
@@ -123,6 +120,7 @@ def extract_features(text, groups):
                 rf"\b{re.escape(keyword)}\b",
                 text
             ):
+
                 found.add(canonical)
                 break
 
@@ -168,9 +166,7 @@ def format_features(features):
     if not features:
         return "Unknown"
 
-    return ", ".join(
-        sorted(features)
-    )
+    return ", ".join(sorted(features))
 
 
 def calculate_overlap(query_features, product_features):
@@ -195,33 +191,16 @@ def calculate_overlap(query_features, product_features):
 
 def compare_product(query_description, product_description):
 
-    query_category = get_category(
-        query_description
-    )
+    query_category = get_category(query_description)
+    product_category = get_category(product_description)
 
-    product_category = get_category(
-        product_description
-    )
+    query_colours = get_colours(query_description)
+    product_colours = get_colours(product_description)
 
-    query_colours = get_colours(
-        query_description
-    )
+    query_patterns = get_pattern(query_description)
+    product_patterns = get_pattern(product_description)
 
-    product_colours = get_colours(
-        product_description
-    )
-
-    query_patterns = get_pattern(
-        query_description
-    )
-
-    product_patterns = get_pattern(
-        product_description
-    )
-
-    # --------------------------------------------------------
     # CATEGORY MATCH
-    # --------------------------------------------------------
 
     category_match = (
         normalize_text(query_category)
@@ -229,12 +208,10 @@ def compare_product(query_description, product_description):
         and query_category != "Unknown"
     )
 
-    # --------------------------------------------------------
     # COLOUR COMPARISON
-    # --------------------------------------------------------
 
-    shared_colours = (
-        query_colours.intersection(product_colours)
+    shared_colours = query_colours.intersection(
+        product_colours
     )
 
     different_query_colours = (
@@ -250,12 +227,10 @@ def compare_product(query_description, product_description):
         product_colours
     )
 
-    # --------------------------------------------------------
     # PATTERN COMPARISON
-    # --------------------------------------------------------
 
-    shared_patterns = (
-        query_patterns.intersection(product_patterns)
+    shared_patterns = query_patterns.intersection(
+        product_patterns
     )
 
     different_query_patterns = (
@@ -271,9 +246,7 @@ def compare_product(query_description, product_description):
         product_patterns
     )
 
-    # --------------------------------------------------------
-    # HEURISTIC SIMILARITY SCORE
-    # --------------------------------------------------------
+    # HEURISTIC FEATURE OVERLAP SCORE
 
     category_score = (
         1.0 if category_match else 0.0
@@ -314,17 +287,11 @@ def compare_product(query_description, product_description):
 
         "retrieved_category": product_category,
 
-        "query_colours": format_features(
-            query_colours
-        ),
+        "query_colours": format_features(query_colours),
 
-        "retrieved_colours": format_features(
-            product_colours
-        ),
+        "retrieved_colours": format_features(product_colours),
 
-        "shared_colours": format_features(
-            shared_colours
-        ),
+        "shared_colours": format_features(shared_colours),
 
         "different_query_colours": format_features(
             different_query_colours
@@ -334,17 +301,11 @@ def compare_product(query_description, product_description):
             different_product_colours
         ),
 
-        "query_patterns": format_features(
-            query_patterns
-        ),
+        "query_patterns": format_features(query_patterns),
 
-        "retrieved_patterns": format_features(
-            product_patterns
-        ),
+        "retrieved_patterns": format_features(product_patterns),
 
-        "shared_patterns": format_features(
-            shared_patterns
-        ),
+        "shared_patterns": format_features(shared_patterns),
 
         "different_query_patterns": format_features(
             different_query_patterns
@@ -354,21 +315,13 @@ def compare_product(query_description, product_description):
             different_product_patterns
         ),
 
-        "category_score": round(
-            category_score, 4
-        ),
+        "category_score": round(category_score, 4),
 
-        "colour_score": round(
-            colour_score, 4
-        ),
+        "colour_score": round(colour_score, 4),
 
-        "pattern_score": round(
-            pattern_score, 4
-        ),
+        "pattern_score": round(pattern_score, 4),
 
-        "feature_overlap_score": round(
-            final_score, 4
-        ),
+        "feature_overlap_score": round(final_score, 4),
 
         "visual_similarity": similarity
     }
@@ -380,25 +333,13 @@ def compare_product(query_description, product_description):
 
 def generate_report(data):
 
-    query_description = data[
-        "query_description"
-    ]
+    query_description = data["query_description"]
 
-    retrieved_products = data[
-        "retrieved_products"
-    ]
+    retrieved_products = data["retrieved_products"]
 
-    query_category = get_category(
-        query_description
-    )
-
-    query_colours = get_colours(
-        query_description
-    )
-
-    query_patterns = get_pattern(
-        query_description
-    )
+    query_category = get_category(query_description)
+    query_colours = get_colours(query_description)
+    query_patterns = get_pattern(query_description)
 
     comparisons = []
 
@@ -423,17 +364,13 @@ def generate_report(data):
         result = {
             "product_id": product.get("product_id"),
             "product_title": product.get("title"),
-            "original_retrieval_rank": product.get(
-                "rank"
-            ),
+            "original_retrieval_rank": product.get("rank"),
             **comparison
         }
 
         comparisons.append(result)
 
-    # --------------------------------------------------------
     # RANK BY FEATURE OVERLAP
-    # --------------------------------------------------------
 
     ranked_comparisons = sorted(
         comparisons,
@@ -448,9 +385,7 @@ def generate_report(data):
 
         item["comparison_rank"] = rank
 
-    # --------------------------------------------------------
     # TEXT REPORT
-    # --------------------------------------------------------
 
     lines = []
 
@@ -460,22 +395,11 @@ def generate_report(data):
 
     lines.append("\nQUERY PRODUCT")
 
-    lines.append(
-        f"Category: {query_category}"
-    )
+    lines.append(f"Category: {query_category}")
+    lines.append(f"Colours: {format_features(query_colours)}")
+    lines.append(f"Patterns: {format_features(query_patterns)}")
 
-    lines.append(
-        f"Colours: {format_features(query_colours)}"
-    )
-
-    lines.append(
-        f"Patterns: {format_features(query_patterns)}"
-    )
-
-    lines.append(
-        "\nRETRIEVED PRODUCT COMPARISON"
-    )
-
+    lines.append("\nRETRIEVED PRODUCT COMPARISON")
     lines.append("-" * 65)
 
     for item in ranked_comparisons:
@@ -489,13 +413,8 @@ def generate_report(data):
             f"{item['original_retrieval_rank']}"
         )
 
-        lines.append(
-            f"Product: {item['product_title']}"
-        )
-
-        lines.append(
-            f"Product ID: {item['product_id']}"
-        )
+        lines.append(f"Product: {item['product_title']}")
+        lines.append(f"Product ID: {item['product_id']}")
 
         lines.append(
             f"Category Match: {item['category_match']}"
@@ -615,7 +534,7 @@ class TwoStageProductComparator:
             Qwen2VLForConditionalGeneration.from_pretrained(
                 MODEL_ID,
                 torch_dtype=torch.float16,
-                device_map="cpu",
+                device_map=DEVICE,
                 low_cpu_mem_usage=True
             )
         )
@@ -623,73 +542,73 @@ class TwoStageProductComparator:
         self.model.eval()
 
         print("\nQwen loaded successfully!")
-        print("Device: cpu")
+        print("Device:", DEVICE)
         print("Precision:", self.model.dtype)
 
-    def analyze_single_image(
-        self,
-        image_path,
-        image_role="product"
-    ):
+    def analyze_single_image(self, image_path):
 
         image_path = Path(image_path)
 
-        image = Image.open(
-            image_path
-        ).convert("RGB")
+        with Image.open(image_path) as source_image:
 
-        image.thumbnail(IMAGE_SIZE)
+            image = source_image.convert("RGB")
+            image.thumbnail(IMAGE_SIZE)
 
-        prompt = """
-        Examine only the visible product in this image.
+            prompt = """
+            Examine only the visible product in this image.
 
-        Describe the product using these exact fields:
+            Describe the product using these exact fields:
 
-        PRODUCT CATEGORY:
-        MAIN COLOURS:
-        BACKGROUND:
-        PATTERN:
-        VISIBLE DESIGN DETAILS:
+            PRODUCT CATEGORY:
+            MAIN COLOURS:
+            BACKGROUND:
+            PATTERN:
+            VISIBLE DESIGN DETAILS:
 
-        Instructions:
+            Instructions:
 
-        1. Identify colours actually visible on the product.
-        2. Describe the main printed pattern.
-        3. Do not confuse the bed frame or room with the product.
-        4. Do not guess material, fabric composition or specifications.
-        5. Do not copy information from another image.
-        6. If something cannot be identified, write Unknown.
-        7. Keep the description concise and factual.
-        """
+            1. Identify colours actually visible on the product.
+            2. Describe the main printed pattern.
+            3. Do not confuse the bed frame or room with the product.
+            4. Do not guess material, fabric composition or specifications.
+            5. Do not copy information from another image.
+            6. If something cannot be identified, write Unknown.
+            7. Keep the description concise and factual.
+            """
 
-        messages = [
-            {
-                "role": "user",
-                "content": [
-                    {
-                        "type": "image",
-                        "image": image
-                    },
-                    {
-                        "type": "text",
-                        "text": prompt
-                    }
-                ]
-            }
-        ]
+            messages = [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image",
+                            "image": image
+                        },
+                        {
+                            "type": "text",
+                            "text": prompt
+                        }
+                    ]
+                }
+            ]
 
-        text = self.processor.apply_chat_template(
-            messages,
-            tokenize=False,
-            add_generation_prompt=True
-        )
+            text = self.processor.apply_chat_template(
+                messages,
+                tokenize=False,
+                add_generation_prompt=True
+            )
 
-        inputs = self.processor(
-            text=[text],
-            images=[image],
-            padding=True,
-            return_tensors="pt"
-        )
+            inputs = self.processor(
+                text=[text],
+                images=[image],
+                padding=True,
+                return_tensors="pt"
+            )
+
+        inputs = {
+            key: value.to(DEVICE)
+            for key, value in inputs.items()
+        }
 
         with torch.no_grad():
 
@@ -699,7 +618,6 @@ class TwoStageProductComparator:
                 do_sample=False
             )
 
-        # Decode only newly generated tokens.
         generated_ids = [
             output[len(input_ids):]
             for input_ids, output in zip(
@@ -753,12 +671,9 @@ def run_stage2_only():
         len(data["retrieved_products"])
     )
 
-    report, comparisons = generate_report(
-        data
-    )
+    report, comparisons = generate_report(data)
 
     data["comparisons"] = comparisons
-
     data["final_comparison"] = report
 
     JSON_OUTPUT.parent.mkdir(
@@ -792,7 +707,6 @@ def run_stage2_only():
     print(report)
 
     print("\nUpdated reports successfully.")
-
     print("\nNo Qwen model loading was required.")
 
 
@@ -806,7 +720,7 @@ def run_full_pipeline():
 
         raise FileNotFoundError(
             "Saved JSON file is required. "
-            "Run your existing pipeline with image paths first."
+            "Run the main product retrieval pipeline first."
         )
 
     with open(
@@ -825,31 +739,45 @@ def run_full_pipeline():
 
         print("\nAnalysing query image...")
 
-        query_description = (
+        data["query_description"] = (
             comparator.analyze_single_image(
-                query_path,
-                "query"
+                query_path
             )
         )
 
-        data["query_description"] = (
-            query_description
+        JSON_OUTPUT.parent.mkdir(
+            parents=True,
+            exist_ok=True
         )
 
-        for product in data["retrieved_products"]:
+        with open(
+            JSON_OUTPUT,
+            "w",
+            encoding="utf-8"
+        ) as file:
+
+            json.dump(
+                data,
+                file,
+                indent=4,
+                ensure_ascii=False
+            )
+
+        for index, product in enumerate(
+            data["retrieved_products"],
+            start=1
+        ):
 
             image_path = product["image_path"]
 
             print(
-                "\nAnalysing product:",
-                product.get("title")
+                f"\nAnalysing product "
+                f"{index}/{len(data['retrieved_products'])}: "
+                f"{product.get('title')}"
             )
 
-            description = (
-                comparator.analyze_single_image(
-                    image_path,
-                    "retrieved"
-                )
+            description = comparator.analyze_single_image(
+                image_path
             )
 
             product["description"] = description
@@ -868,12 +796,9 @@ def run_full_pipeline():
                     ensure_ascii=False
                 )
 
-        report, comparisons = generate_report(
-            data
-        )
+        report, comparisons = generate_report(data)
 
         data["comparisons"] = comparisons
-
         data["final_comparison"] = report
 
         with open(
