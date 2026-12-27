@@ -1,12 +1,9 @@
-
-from pathlib import Path
-import gc
 import json
+import gc
+from pathlib import Path
 
-import numpy as np
 import torch
-import pandas as pd
-
+import torch.nn.functional as F
 from PIL import Image
 from transformers import AutoImageProcessor, AutoModel
 
@@ -21,14 +18,12 @@ from src.generation.two_stage_product_comparator import (
 
 
 # ============================================================
-# CONFIGURATION
+# PATHS AND CONFIGURATION
 # ============================================================
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 
-QUERY_IMAGE = (
-    ROOT_DIR / "data/raw/images/18602872_1.jpg"
-)
+QUERY_IMAGE = ROOT_DIR / "data/raw/images/18602872_1.jpg"
 
 DINOV2_MODEL = "facebook/dinov2-small"
 
@@ -40,110 +35,82 @@ FINAL_TOP_K = 5
 
 
 # ============================================================
-# HELPER: RESOLVE IMAGE PATH
+# HELPER FUNCTIONS
 # ============================================================
 
-def resolve_image_path(image_path):
+def save_json(data, output_path):
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    path = Path(image_path)
-
-    if path.is_absolute():
-        return path
-
-    return ROOT_DIR / path
+    with open(output_path, "w", encoding="utf-8") as file:
+        json.dump(data, file, indent=4, ensure_ascii=False)
 
 
 # ============================================================
-# STEP 1: CLIP + FAISS RETRIEVAL
+# STAGE 1: CLIP RETRIEVAL
 # ============================================================
 
 def retrieve_clip_candidates():
 
     print("\n" + "=" * 60)
-    print("STEP 1: CLIP + FAISS RETRIEVAL")
+    print("STAGE 1: CLIP IMAGE RETRIEVAL")
     print("=" * 60)
 
     retriever = ProductImageRetriever()
 
-    candidates = retriever.search(
-        QUERY_IMAGE,
-        top_k=DINO_CANDIDATE_K,
-        candidate_k=CLIP_CANDIDATE_K
-    )
-
-    if len(candidates) < DINO_CANDIDATE_K:
-
-        raise ValueError(
-            f"Expected {DINO_CANDIDATE_K} candidates, "
-            f"received {len(candidates)}."
+    try:
+        results = retriever.search(
+            query_image_path=QUERY_IMAGE,
+            top_k=DINO_CANDIDATE_K,
+            candidate_k=CLIP_CANDIDATE_K
         )
 
-    candidates = candidates.copy()
+    finally:
+        del retriever
+        gc.collect()
 
-    candidates["clip_rank"] = np.arange(
-        1,
-        len(candidates) + 1
-    )
+    for rank, product in enumerate(results, start=1):
+        product["clip_rank"] = rank
 
-    print("\nCLIP candidate results:")
+    print(f"\nCLIP candidates retrieved: {len(results)}")
 
-    for _, row in candidates.iterrows():
-
+    for product in results:
         print(
-            f"CLIP Rank: {row['clip_rank']} | "
-            f"{row['title']} | "
-            f"{row['subcategory']} | "
-            f"Score: {row['similarity_score']:.4f}"
+            f"Rank: {product['clip_rank']} | "
+            f"Product ID: {product['product_id']} | "
+            f"CLIP Score: {product.get('score', 'N/A')}"
         )
 
-    del retriever
-    gc.collect()
-
-    return candidates
+    return results
 
 
 # ============================================================
-# STEP 2: LOAD DINOV2
+# STAGE 2: LOAD DINOV2
 # ============================================================
 
 def load_dinov2():
 
-    print("\n" + "=" * 60)
-    print("STEP 2: LOADING DINOV2")
-    print("=" * 60)
+    print("\nLoading DINOv2 model...")
 
-    processor = AutoImageProcessor.from_pretrained(
-        DINOV2_MODEL
-    )
+    processor = AutoImageProcessor.from_pretrained(DINOV2_MODEL)
 
-    model = AutoModel.from_pretrained(
-        DINOV2_MODEL
-    )
+    model = AutoModel.from_pretrained(DINOV2_MODEL)
 
     model.to(DEVICE)
     model.eval()
 
-    print("DINOv2 loaded successfully!")
-    print("Model:", DINOV2_MODEL)
-    print("Device:", DEVICE)
+    print("DINOv2 loaded successfully.")
 
     return processor, model
 
 
 # ============================================================
-# STEP 3: GENERATE DINOV2 IMAGE EMBEDDING
+# STAGE 3: DINOV2 IMAGE EMBEDDING
 # ============================================================
 
-def encode_dinov2_image(
-    image_path,
-    processor,
-    model
-):
-
-    image_path = resolve_image_path(image_path)
+def encode_dinov2_image(image_path, processor, model):
 
     with Image.open(image_path) as image:
-
         image = image.convert("RGB")
 
         inputs = processor(
@@ -160,33 +127,26 @@ def encode_dinov2_image(
 
         outputs = model(**inputs)
 
-        # CLS token represents global image features.
-        embedding = outputs.last_hidden_state[:, 0]
+        embedding = outputs.last_hidden_state[:, 0, :]
 
-        # L2 normalization.
-        embedding = torch.nn.functional.normalize(
-            embedding,
-            p=2,
-            dim=1
-        )
+        embedding = F.normalize(embedding, p=2, dim=1)
 
-    return embedding.cpu().numpy().astype(
-        np.float32
-    )[0]
+    return embedding.cpu()
 
 
 # ============================================================
-# STEP 4: DINOV2 RERANKING
+# STAGE 4: DINOV2 RERANKING
 # ============================================================
 
-def rerank_with_dinov2(
-    candidates,
-    query_image_path
-):
+def rerank_with_dinov2(clip_candidates):
 
     print("\n" + "=" * 60)
-    print("STEP 3: DINOV2 RERANKING")
+    print("STAGE 2: DINOV2 RERANKING")
     print("=" * 60)
+
+    if not clip_candidates:
+        print("No CLIP candidates available.")
+        return []
 
     processor, model = load_dinov2()
 
@@ -195,88 +155,54 @@ def rerank_with_dinov2(
         print("\nEncoding query image...")
 
         query_embedding = encode_dinov2_image(
-            query_image_path,
+            QUERY_IMAGE,
             processor,
             model
         )
 
-        candidate_embeddings = []
+        reranked_products = []
 
-        print("\nEncoding CLIP candidates...")
+        for index, product in enumerate(clip_candidates, start=1):
 
-        for index, (_, row) in enumerate(
-            candidates.iterrows(),
-            start=1
-        ):
+            print(
+                f"Encoding candidate {index}/{len(clip_candidates)}..."
+            )
 
-            embedding = encode_dinov2_image(
-                row["image_path"],
+            product_embedding = encode_dinov2_image(
+                product["image_path"],
                 processor,
                 model
             )
 
-            candidate_embeddings.append(
-                embedding
-            )
+            similarity = torch.sum(
+                query_embedding * product_embedding,
+                dim=1
+            ).item()
 
+            product["dinov2_score"] = float(similarity)
+
+            reranked_products.append(product)
+
+        reranked_products.sort(
+            key=lambda x: x["dinov2_score"],
+            reverse=True
+        )
+
+        final_products = reranked_products[:FINAL_TOP_K]
+
+        for rank, product in enumerate(final_products, start=1):
+            product["dinov2_rank"] = rank
+
+        print("\nDINOv2 Top Results:")
+
+        for product in final_products:
             print(
-                f"Processed candidate "
-                f"{index}/{len(candidates)}: "
-                f"{row['title']}"
+                f"DINOv2 Rank: {product['dinov2_rank']} | "
+                f"Product ID: {product['product_id']} | "
+                f"Score: {product['dinov2_score']:.4f}"
             )
 
-        candidate_embeddings = np.vstack(
-            candidate_embeddings
-        )
-
-        # Cosine similarity because vectors are normalized.
-        dino_scores = (
-            candidate_embeddings @ query_embedding
-        )
-
-        reranked = candidates.copy()
-
-        reranked["dinov2_score"] = dino_scores
-
-        # Preserve original CLIP ordering information.
-        reranked = reranked.sort_values(
-            "dinov2_score",
-            ascending=False
-        ).reset_index(drop=True)
-
-        reranked["dinov2_rank"] = np.arange(
-            1,
-            len(reranked) + 1
-        )
-
-        print("\nDINOv2 reranking results:")
-
-        for _, row in reranked.iterrows():
-
-            print(
-                f"DINOv2 Rank: {row['dinov2_rank']} | "
-                f"CLIP Rank: {row['clip_rank']} | "
-                f"{row['title']} | "
-                f"Score: {row['dinov2_score']:.4f}"
-            )
-
-        final_results = (
-            reranked
-            .head(FINAL_TOP_K)
-            .copy()
-            .reset_index(drop=True)
-        )
-
-        print("\nFinal top 5 products:")
-
-        for _, row in final_results.iterrows():
-
-            print(
-                f"DINOv2 Rank {row['dinov2_rank']}: "
-                f"{row['title']}"
-            )
-
-        return final_results
+        return final_products
 
     finally:
 
@@ -285,135 +211,69 @@ def rerank_with_dinov2(
 
         gc.collect()
 
-        print("\nDINOv2 model unloaded.")
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
 
 
 # ============================================================
-# STEP 5: PREPARE QWEN INPUT
+# STAGE 5: PREPARE RETRIEVED PRODUCTS
 # ============================================================
 
-def prepare_retrieved_products(results):
+def prepare_retrieved_products(products):
 
-    retrieved_products = []
+    prepared_products = []
 
-    for _, row in results.iterrows():
+    for product in products:
 
-        retrieved_products.append({
-
-            "product_id": str(
-                row["product_id"]
-            ),
-
-            "title": str(
-                row["title"]
-            ),
-
-            "category": str(
-                row["category"]
-            ),
-
-            "subcategory": str(
-                row["subcategory"]
-            ),
-
-            "similarity_score": float(
-                row["similarity_score"]
-            ),
-
-            "dinov2_score": float(
-                row["dinov2_score"]
-            ),
-
-            "clip_rank": int(
-                row["clip_rank"]
-            ),
-
-            "dinov2_rank": int(
-                row["dinov2_rank"]
-            ),
-
-            # Preserve CLIP rank for the comparison report.
-            "rank": int(
-                row["clip_rank"]
-            ),
-
-            "image_path": str(
-                resolve_image_path(
-                    row["image_path"]
-                )
-            ),
-
-            "description": ""
-
+        prepared_products.append({
+            **product,
+            "rank": product["clip_rank"],
+            "clip_rank": product["clip_rank"],
+            "dinov2_rank": product["dinov2_rank"],
+            "clip_score": product.get("score"),
+            "dinov2_score": product["dinov2_score"]
         })
 
-    return retrieved_products
+    return prepared_products
 
 
 # ============================================================
-# STEP 6: QWEN IMAGE ANALYSIS
+# STAGE 6: QWEN IMAGE ANALYSIS
 # ============================================================
 
 def run_qwen_analysis(retrieved_products):
 
     print("\n" + "=" * 60)
-    print("STEP 4: QWEN2-VL IMAGE ANALYSIS")
+    print("STAGE 3: QWEN IMAGE ANALYSIS")
     print("=" * 60)
 
     comparator = TwoStageProductComparator()
 
     data = {
-
-        "query_image_path": str(
-            QUERY_IMAGE.resolve()
-        ),
-
+        "query_image_path": str(QUERY_IMAGE),
         "query_description": "",
-
-        "retrieved_products": retrieved_products,
-
-        "comparisons": [],
-
-        "final_comparison": ""
-
+        "retrieved_products": []
     }
 
     try:
 
         # ----------------------------------------------------
-        # Analyse query image
+        # Analyze query image
         # ----------------------------------------------------
 
-        print("\nAnalysing query image...")
+        print("\nAnalyzing query image...")
 
-        data["query_description"] = (
-            comparator.analyze_single_image(
-                QUERY_IMAGE,
-                "query"
-            )
+        # UPDATED CALL: only image_path is passed
+        query_description = comparator.analyze_single_image(
+            QUERY_IMAGE
         )
 
-        # Save query description.
-        JSON_OUTPUT.parent.mkdir(
-            parents=True,
-            exist_ok=True
-        )
+        data["query_description"] = query_description
 
-        with open(
-            JSON_OUTPUT,
-            "w",
-            encoding="utf-8"
-        ) as file:
-
-            json.dump(
-                data,
-                file,
-                indent=4,
-                ensure_ascii=False
-            )
+        save_json(data, JSON_OUTPUT)
 
         # ----------------------------------------------------
-        # Analyse retrieved images independently
+        # Analyze retrieved product images
         # ----------------------------------------------------
 
         for index, product in enumerate(
@@ -422,98 +282,68 @@ def run_qwen_analysis(retrieved_products):
         ):
 
             print(
-                f"\nAnalysing retrieved product "
-                f"{index}/{len(retrieved_products)}: "
-                f"{product['title']}"
+                f"\nAnalyzing retrieved product "
+                f"{index}/{len(retrieved_products)}..."
             )
 
-            description = (
-                comparator.analyze_single_image(
-                    product["image_path"],
-                    "retrieved"
-                )
+            # UPDATED CALL: only image_path is passed
+            description = comparator.analyze_single_image(
+                product["image_path"]
             )
 
-            product["description"] = description
+            product_data = {
+                **product,
+                "image_path": str(product["image_path"]),
+                "description": description
+            }
 
-            # Save progress after every image.
-            with open(
-                JSON_OUTPUT,
-                "w",
-                encoding="utf-8"
-            ) as file:
+            data["retrieved_products"].append(product_data)
 
-                json.dump(
-                    data,
-                    file,
-                    indent=4,
-                    ensure_ascii=False
-                )
+            # Save progressively after every image
+            save_json(data, JSON_OUTPUT)
 
-        print("\nAll six image analyses completed.")
+        print("\nQwen image analysis completed.")
+
+        return data
 
     finally:
 
         comparator.unload()
-
-    return data
+        gc.collect()
 
 
 # ============================================================
-# STEP 7: FEATURE-BASED COMPARISON
+# STAGE 7: FEATURE-BASED PRODUCT COMPARISON
 # ============================================================
 
 def run_feature_comparison(data):
 
     print("\n" + "=" * 60)
-    print("STEP 5: FEATURE-BASED PRODUCT COMPARISON")
+    print("STAGE 4: FEATURE-BASED PRODUCT COMPARISON")
     print("=" * 60)
 
-    report, comparisons = generate_report(
-        data
-    )
+    print("\nGenerating final comparison...")
+
+    report, comparisons = generate_report(data)
 
     data["comparisons"] = comparisons
+    data["final_report"] = report
 
-    data["final_comparison"] = report
+    save_json(data, JSON_OUTPUT)
 
-    # --------------------------------------------------------
-    # Save complete JSON
-    # --------------------------------------------------------
+    TEXT_OUTPUT.parent.mkdir(parents=True, exist_ok=True)
 
-    with open(
-        JSON_OUTPUT,
-        "w",
-        encoding="utf-8"
-    ) as file:
-
-        json.dump(
-            data,
-            file,
-            indent=4,
-            ensure_ascii=False
-        )
-
-    # --------------------------------------------------------
-    # Save complete text report
-    # --------------------------------------------------------
-
-    with open(
-        TEXT_OUTPUT,
-        "w",
-        encoding="utf-8"
-    ) as file:
-
+    with open(TEXT_OUTPUT, "w", encoding="utf-8") as file:
         file.write(report)
 
     print("\nFINAL COMPARISON")
     print("=" * 60)
     print(report)
 
-    print("\nReports saved successfully.")
+    print(f"\nJSON saved: {JSON_OUTPUT}")
+    print(f"Text report saved: {TEXT_OUTPUT}")
 
-    print("JSON:", JSON_OUTPUT)
-    print("TXT:", TEXT_OUTPUT)
+    return data
 
 
 # ============================================================
@@ -527,38 +357,43 @@ def main():
     print("=" * 60)
 
     if not QUERY_IMAGE.exists():
-
         raise FileNotFoundError(
             f"Query image not found: {QUERY_IMAGE}"
         )
 
-    # STEP 1: CLIP retrieval
+    # Stage 1: CLIP retrieval
     clip_candidates = retrieve_clip_candidates()
 
-    # STEP 2: DINOv2 reranking
-    final_results = rerank_with_dinov2(
-        clip_candidates,
-        QUERY_IMAGE
+    if not clip_candidates:
+        print("\nNo similar products retrieved.")
+        return
+
+    # Stage 2: DINOv2 reranking
+    final_products = rerank_with_dinov2(
+        clip_candidates
     )
 
-    # STEP 3: Prepare Qwen inputs
-    retrieved_products = prepare_retrieved_products(
-        final_results
+    if not final_products:
+        print("\nNo products available for analysis.")
+        return
+
+    # Stage 3: Prepare product metadata
+    prepared_products = prepare_retrieved_products(
+        final_products
     )
 
-    # STEP 4: Qwen individual image analysis
+    # Stage 4: Qwen image analysis
     data = run_qwen_analysis(
-        retrieved_products
+        prepared_products
     )
 
-    # STEP 5: Feature comparison
+    # Stage 5: Feature comparison
     run_feature_comparison(data)
 
     print("\n" + "=" * 60)
-    print("PRODUCT VISUAL RAG PIPELINE COMPLETED!")
+    print("PRODUCT VISUAL RAG PIPELINE COMPLETED")
     print("=" * 60)
 
 
 if __name__ == "__main__":
-
     main()
