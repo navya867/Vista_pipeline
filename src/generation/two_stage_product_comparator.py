@@ -605,11 +605,15 @@ class TwoStageProductComparator:
                 return_tensors="pt"
             )
 
+        # Move processor outputs to the model's device.
+        model_device = self.model.device
+
         inputs = {
-            key: value.to(DEVICE)
+            key: value.to(model_device)
             for key, value in inputs.items()
         }
 
+        # Generate the product description.
         with torch.no_grad():
 
             output_ids = self.model.generate(
@@ -618,14 +622,16 @@ class TwoStageProductComparator:
                 do_sample=False
             )
 
+        # Remove input tokens and retain generated tokens.
         generated_ids = [
             output[len(input_ids):]
             for input_ids, output in zip(
-                inputs.input_ids,
+                inputs["input_ids"],
                 output_ids
             )
         ]
 
+        # Decode generated response.
         response = self.processor.batch_decode(
             generated_ids,
             skip_special_tokens=True,
